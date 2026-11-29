@@ -5,19 +5,21 @@ cameras:
   - id: "CAM-GATE"
     source_type: "file"        # file | rtsp | webcam | push
     source: "videos/01_gate_pov.mp4"
-    loop: true
+    # loop:false for demo recordings - a looping clip re-fires its alert on
+    # every pass (the "reopen loop" artifact). One pass = one honest alert.
+    loop: false
     fps_process: 5
     enabled: true
   - id: "CAM-HOIST-3"
     source_type: "file"
     source: "videos/02_wrong_floor.mp4"
-    loop: true
+    loop: false  # see CAM-GATE note
     fps_process: 5
     enabled: true
   - id: "CAM-AISLE-2"
     source_type: "file"
     source: "videos/03_shelf.mp4"
-    loop: true
+    loop: false  # see CAM-GATE note
     fps_process: 5
     enabled: true
   - id: "CAM-POV"
