@@ -155,10 +155,11 @@ def create_app() -> FastAPI:
         devices,
         find,
         labels,
+        map,
         mobile,
     )
 
-    for module in (cameras, alerts, cartons, deliveries, find, mobile, devices, amber, labels):
+    for module in (cameras, alerts, cartons, deliveries, find, mobile, devices, amber, labels, map):
         app.include_router(module.router)
 
     _mount_mcp(app)
@@ -168,6 +169,9 @@ def create_app() -> FastAPI:
     snapshots_dir.mkdir(parents=True, exist_ok=True)
     app.mount(
         "/snapshots", StaticFiles(directory=snapshots_dir), name="snapshots"
+    )
+    app.mount(
+        "/data/snapshots", StaticFiles(directory=snapshots_dir), name="data_snapshots"
     )
     if web_dir.exists():
         m_page = web_dir / "m.html"

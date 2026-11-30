@@ -39,6 +39,9 @@
       <button class="nav-tab-btn" data-tab="find">
         <span>🔍 Find & Grid</span>
       </button>
+      <button class="nav-tab-btn" data-tab="map">
+        <span>&#x1F5FA;&#xFE0F; Map</span>
+      </button>
     </nav>
 
     <!-- Header Status & Clock -->
@@ -295,6 +298,68 @@
         </div>
       </section>
 
+
+      <!-- ==========================================
+           TAB 6: WAREHOUSE MAP
+           ========================================== -->
+      <section id="tab-map" class="tab-pane">
+        <div class="tab-header-row">
+          <div>
+            <h2 class="tab-title">&#x1F5FA;&#xFE0F; Warehouse Map &amp; Route Planner</h2>
+            <p style="color: var(--text-muted); font-size: 13px;">Live warehouse layout &mdash; search a carton to highlight its path, or view all misplaced delivery routes.</p>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button class="btn btn-outline btn-sm" id="mapShowMisplacedBtn">&#x26A0;&#xFE0F; Show Misplaced Paths</button>
+            <button class="btn btn-outline btn-sm" id="mapClearBtn">&#x2715; Clear Paths</button>
+          </div>
+        </div>
+
+        <!-- Map search bar -->
+        <div style="display:flex;gap:10px;margin-bottom:18px;">
+          <input type="text" class="text-input" id="mapSearchInput" placeholder="Carton code, e.g. BV2401..." style="flex:1;max-width:360px;">
+          <button class="btn btn-primary" id="mapSearchBtn">Trace Path</button>
+        </div>
+
+        <!-- Legend -->
+        <div style="display:flex;gap:18px;margin-bottom:14px;font-size:12px;color:var(--text-muted);">
+          <span><svg width="22" height="8"><line x1="0" y1="4" x2="22" y2="4" stroke="#3b82f6" stroke-width="2.5" stroke-dasharray="5,3"/></svg> Search path</span>
+          <span><svg width="22" height="8"><line x1="0" y1="4" x2="22" y2="4" stroke="#ef4444" stroke-width="2.5" stroke-dasharray="5,3"/></svg> Wrong location</span>
+          <span><svg width="22" height="8"><line x1="0" y1="4" x2="22" y2="4" stroke="#10b981" stroke-width="2.5" stroke-dasharray="5,3"/></svg> Correct destination</span>
+          <span><svg width="14" height="14"><circle cx="7" cy="7" r="6" fill="#f59e0b"/></svg> Camera</span>
+          <span><svg width="14" height="14"><rect x="1" y="1" width="12" height="12" rx="2" fill="#3b82f6"/></svg> Shelf</span>
+        </div>
+
+        <!-- SVG map canvas -->
+        <div id="mapCanvasWrapper" style="width:100%;background:var(--bg-secondary);border-radius:var(--radius-md);border:1px solid var(--border-subtle);overflow:auto;">
+          <svg id="warehouseMapSvg" viewBox="0 0 1000 600" style="width:100%;min-width:700px;display:block;">
+            <defs>
+              <marker id="arrow-blue" markerWidth="8" markerHeight="8" refX="4" refY="4" orient="auto">
+                <path d="M0,0 L0,8 L8,4 z" fill="#3b82f6"/>
+              </marker>
+              <marker id="arrow-red" markerWidth="8" markerHeight="8" refX="4" refY="4" orient="auto">
+                <path d="M0,0 L0,8 L8,4 z" fill="#ef4444"/>
+              </marker>
+              <marker id="arrow-green" markerWidth="8" markerHeight="8" refX="4" refY="4" orient="auto">
+                <path d="M0,0 L0,8 L8,4 z" fill="#10b981"/>
+              </marker>
+              <style>
+                .map-path-anim { stroke-dasharray: 8 5; animation: dash 1.4s linear infinite; }
+                @keyframes dash { to { stroke-dashoffset: -26; } }
+              </style>
+            </defs>
+            <!-- Layers rendered by JS -->
+            <g id="mapLayerZones"></g>
+            <g id="mapLayerPaths"></g>
+            <g id="mapLayerNodes"></g>
+            <g id="mapLayerLabels"></g>
+          </svg>
+        </div>
+
+        <!-- Info panel -->
+        <div id="mapInfoPanel" style="margin-top:14px;display:none;" class="card">
+          <div id="mapInfoContent" style="font-size:13px;line-height:1.7;"></div>
+        </div>
+      </section>
     </main>
 
     <!-- ==========================================
@@ -384,6 +449,27 @@
           <button class="btn btn-outline" id="cancelResolveBtn">Cancel</button>
           <button class="btn btn-success" id="confirmResolveBtn">Confirm Resolution</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================
+       MODAL: CAMERA FULLSCREEN / THEATER VIEW
+       ========================================== -->
+  <div class="modal-backdrop" id="cameraFullscreenModal">
+    <div class="modal-dialog camera-fullscreen-dialog" id="cameraFullscreenDialog">
+      <div class="modal-header">
+        <div style="display:flex; align-items:center; gap:12px;">
+          <div class="modal-title" id="cameraFullscreenTitle">Camera Feed</div>
+          <span class="camera-level-badge" id="cameraFullscreenMeta"></span>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <button class="btn btn-outline btn-sm" id="cameraNativeFullscreenBtn" type="button">Native Fullscreen</button>
+          <button class="modal-close-btn" id="closeCameraFullscreenBtn" type="button">&times;</button>
+        </div>
+      </div>
+      <div class="modal-body camera-fullscreen-body">
+        <img id="cameraFullscreenImg" src="" alt="Camera Fullscreen Stream">
       </div>
     </div>
   </div>
