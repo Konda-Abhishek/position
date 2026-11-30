@@ -6,6 +6,7 @@ resolved alert is published to the broadcaster for the SSE stream.
 from __future__ import annotations
 
 import asyncio
+import threading
 from typing import Any
 
 from sqlmodel import Session, select
@@ -19,23 +20,42 @@ class AlertBroadcaster:
     """Fan-out of alert events to SSE subscribers (asyncio queues)."""
 
     def __init__(self) -> None:
-        self._subscribers: list[asyncio.Queue] = []
+        self._lock = threading.Lock()
+        self._subscribers: list[tuple[asyncio.Queue, asyncio.AbstractEventLoop | None]] = []
 
     def subscribe(self) -> asyncio.Queue:
         queue: asyncio.Queue = asyncio.Queue(maxsize=100)
-        self._subscribers.append(queue)
+        try:
+            loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        with self._lock:
+            self._subscribers.append((queue, loop))
         return queue
 
     def unsubscribe(self, queue: asyncio.Queue) -> None:
-        if queue in self._subscribers:
-            self._subscribers.remove(queue)
+        with self._lock:
+            self._subscribers = [(q, loop) for q, loop in self._subscribers if q is not queue]
+
+    @staticmethod
+    def _safe_put(queue: asyncio.Queue, payload: dict[str, Any]) -> None:
+        try:
+            queue.put_nowait(payload)
+        except asyncio.QueueFull:
+            pass  # slow consumer drops events, never blocks the app
 
     def publish(self, payload: dict[str, Any]) -> None:
-        for queue in list(self._subscribers):
-            try:
-                queue.put_nowait(payload)
-            except asyncio.QueueFull:
-                pass  # slow consumer drops events, never blocks the app
+        with self._lock:
+            subs = list(self._subscribers)
+        try:
+            current_loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+        except RuntimeError:
+            current_loop = None
+        for queue, loop in subs:
+            if loop is not None and loop is not current_loop and loop.is_running():
+                loop.call_soon_threadsafe(self._safe_put, queue, payload)
+            else:
+                self._safe_put(queue, payload)
 
 
 broadcaster = AlertBroadcaster()

@@ -167,7 +167,7 @@ function renderCameras(container) {
           <span>${statusText}</span>
         </div>
       </div>
-      <div class="camera-viewport">
+      <div class="camera-viewport" onclick="openCameraFullscreen('${cam.id}')" title="Click to open fullscreen">
         ${isLive ? `
           <img id="img-${cam.id}" src="${API_BASE}/api/cameras/${cam.id}/mjpeg?t=${Date.now()}" alt="${escapeHTML(cam.name)}" onerror="handleCameraStreamFallback(this, '${escapeHTML(cam.name)}')">
         ` : `
@@ -186,10 +186,12 @@ function renderCameras(container) {
           <option value="file:videos/01_gate_pov.mp4">Demo Video 01 (Gate POV)</option>
           <option value="file:videos/02_wrong_floor.mp4">Demo Video 02 (Wrong Floor)</option>
           <option value="file:videos/03_shelf.mp4">Demo Video 03 (Shelf)</option>
+          <option value="file:videos/04_real_warehouse.mp4">Demo Video 04 (Real Warehouse)</option>
           <option value="webcam:0">Live Webcam (0)</option>
           <option value="push">Phone / POV Push (/m)</option>
         </select>
         <button onclick="switchCameraSource('${cam.id}')" style="background:#0284c7;color:#fff;border:none;border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer;font-weight:600;">Switch</button>
+        <button onclick="openCameraFullscreen('${cam.id}')" title="Fullscreen" style="background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:5px 9px;font-size:12px;cursor:pointer;font-weight:600;">&#x26F6;</button>
       </div>
     `;
     container.appendChild(tile);
@@ -212,6 +214,62 @@ window.switchCameraSource = async function(camId) {
     console.error('Switch source failed', e);
   }
 };
+
+window.openCameraFullscreen = function(camId) {
+  const modal = document.getElementById('cameraFullscreenModal');
+  const title = document.getElementById('cameraFullscreenTitle');
+  const meta = document.getElementById('cameraFullscreenMeta');
+  const img = document.getElementById('cameraFullscreenImg');
+  if (!modal || !img) return;
+
+  const cam = (appState.cameras || []).find(c => c.id === camId);
+  if (title) title.textContent = cam ? cam.name : camId;
+  if (meta) meta.textContent = cam ? `Floor ${cam.level || 1} · ${cam.kind || 'cctv'} · ${cam.id.toUpperCase()}` : camId;
+  img.src = `${API_BASE}/api/cameras/${camId}/mjpeg?t=${Date.now()}`;
+  img.onerror = () => handleCameraStreamFallback(img, cam ? cam.name : camId);
+  modal.classList.add('active');
+};
+
+window.closeCameraFullscreen = function() {
+  const modal = document.getElementById('cameraFullscreenModal');
+  const img = document.getElementById('cameraFullscreenImg');
+  if (document.fullscreenElement) {
+    document.exitFullscreen().catch(() => {});
+  }
+  if (img) {
+    img.onerror = null;
+    img.src = '';
+  }
+  if (modal) modal.classList.remove('active');
+};
+
+document.addEventListener('DOMContentLoaded', () => {
+  const closeBtn = document.getElementById('closeCameraFullscreenBtn');
+  const nativeBtn = document.getElementById('cameraNativeFullscreenBtn');
+  const modal = document.getElementById('cameraFullscreenModal');
+  const dialog = document.getElementById('cameraFullscreenDialog');
+
+  if (closeBtn) closeBtn.addEventListener('click', window.closeCameraFullscreen);
+  if (nativeBtn && dialog) {
+    nativeBtn.addEventListener('click', () => {
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      } else if (dialog.requestFullscreen) {
+        dialog.requestFullscreen().catch(() => {});
+      }
+    });
+  }
+  if (modal) {
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) window.closeCameraFullscreen();
+    });
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && modal && modal.classList.contains('active')) {
+      window.closeCameraFullscreen();
+    }
+  });
+});
 
 window.handleCameraStreamFallback = function(imgEl, camName) {
   imgEl.onerror = null;
@@ -995,3 +1053,281 @@ function initGridStatePolling() {
   poll();
   setInterval(poll, 3000);
 }
+
+// ============================================================
+// WAREHOUSE MAP  (Tab 6)
+// ============================================================
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+let _mapLayout = null;   // cached GET /api/map/layout result
+
+function svgEl(tag, attrs = {}) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  return el;
+}
+
+function svgText(x, y, text, cls = '') {
+  const t = svgEl('text', { x, y, class: cls });
+  t.textContent = text;
+  return t;
+}
+
+function drawZones(layout) {
+  const g = document.getElementById('mapLayerZones');
+  g.innerHTML = '';
+  const palette = {
+    'Gate / Laydown': { fill: '#334155', stroke: '#94a3b8' },
+    'Floor 2 Store':  { fill: '#1e3a5f', stroke: '#3b82f6' },
+    'Floor 3 Store':  { fill: '#1a3d2e', stroke: '#10b981' },
+  };
+  for (const zone of layout.zones) {
+    const pal = palette[zone.label?.replace(' Storage','').trim()] ||
+                palette[Object.keys(palette).find(k => zone.label?.includes(k.split('/')[0].trim()))] ||
+                { fill: '#334155', stroke: '#94a3b8' };
+    const rect = svgEl('rect', {
+      x: zone.x, y: zone.y, width: zone.w, height: zone.h,
+      fill: pal.fill, stroke: pal.stroke,
+      'stroke-width': 1.5, rx: 10, 'fill-opacity': 0.4,
+    });
+    g.appendChild(rect);
+    const lbl = svgEl('text', {
+      x: zone.x + 10, y: zone.y + 20,
+      class: 'zone-label',
+    });
+    lbl.textContent = zone.label || '';
+    g.appendChild(lbl);
+  }
+
+  // Hoist connector (vertical shaft)
+  const shaft = svgEl('rect', { x: 295, y: 100, width: 50, height: 400, fill: '#1e293b', stroke: '#475569', 'stroke-width': 1, rx: 4, 'fill-opacity': 0.7 });
+  g.appendChild(shaft);
+  const hLbl = svgEl('text', { x: 320, y: 300, 'text-anchor': 'middle', 'fill': '#64748b', 'font-size': 11, transform: 'rotate(-90,320,300)', 'font-family': 'sans-serif' });
+  hLbl.textContent = 'HOIST / LIFT';
+  g.appendChild(hLbl);
+
+  // Gate lane
+  const lane = svgEl('rect', { x: 80, y: 440, width: 200, height: 120, fill: '#1e293b', stroke: '#475569', 'stroke-width': 1, rx: 6, 'fill-opacity': 0.6 });
+  g.appendChild(lane);
+  const gLbl = svgEl('text', { x: 180, y: 465, 'text-anchor': 'middle', 'fill': '#94a3b8', 'font-size': 11, 'font-family': 'sans-serif' });
+  gLbl.textContent = 'GATE / LAYDOWN (L0)';
+  g.appendChild(gLbl);
+}
+
+function drawNodes(layout) {
+  const g = document.getElementById('mapLayerNodes');
+  g.innerHTML = '';
+
+  // Shelves
+  for (const shelf of layout.shelves) {
+    const hasCartons = shelf.cartons.length > 0;
+    const misplacedCount = shelf.cartons.filter(c => c.status === 'misplaced').length;
+    const fill = misplacedCount > 0 ? '#7f1d1d' : hasCartons ? '#1e3a5f' : '#1e293b';
+    const stroke = misplacedCount > 0 ? '#ef4444' : '#3b82f6';
+
+    const grp = svgEl('g', { class: 'shelf-node', 'data-shelf': shelf.code, style: 'cursor:pointer' });
+    grp.appendChild(svgEl('rect', { x: shelf.cx - 32, y: shelf.cy - 18, width: 64, height: 36, fill, stroke, 'stroke-width': 1.5, rx: 5 }));
+    const code = svgEl('text', { x: shelf.cx, y: shelf.cy - 2, 'text-anchor': 'middle', 'font-size': 10, fill: '#f8fafc', 'font-family': 'sans-serif', 'font-weight': '700' });
+    code.textContent = shelf.code;
+    grp.appendChild(code);
+    const sub = svgEl('text', { x: shelf.cx, y: shelf.cy + 11, 'text-anchor': 'middle', 'font-size': 9, fill: '#94a3b8', 'font-family': 'sans-serif' });
+    sub.textContent = `${shelf.cartons.length} box${shelf.cartons.length !== 1 ? 'es' : ''}`;
+    grp.appendChild(sub);
+
+    // Tooltip on hover
+    grp.addEventListener('mouseenter', e => showMapTooltip(shelf, e));
+    grp.addEventListener('mouseleave', hideMapTooltip);
+    g.appendChild(grp);
+  }
+
+  // Cameras
+  for (const cam of layout.cameras) {
+    const grp = svgEl('g', { class: 'camera-node' });
+    grp.appendChild(svgEl('circle', { cx: cam.cx, cy: cam.cy, r: 10, fill: '#78350f', stroke: '#f59e0b', 'stroke-width': 1.5 }));
+    const icon = svgEl('text', { x: cam.cx, y: cam.cy + 4, 'text-anchor': 'middle', 'font-size': 10, 'font-family': 'sans-serif' });
+    icon.textContent = '📷';
+    grp.appendChild(icon);
+    const lbl = svgEl('text', { x: cam.cx, y: cam.cy + 22, 'text-anchor': 'middle', 'font-size': 9, fill: '#94a3b8', 'font-family': 'sans-serif' });
+    lbl.textContent = cam.kind.toUpperCase();
+    grp.appendChild(lbl);
+    g.appendChild(grp);
+  }
+
+  // Gate node
+  const gate = layout.nodes?.gate;
+  if (gate) {
+    const grp = svgEl('g', { class: 'gate-node' });
+    grp.appendChild(svgEl('polygon', { points: `${gate.cx},${gate.cy - 14} ${gate.cx + 14},${gate.cy + 10} ${gate.cx - 14},${gate.cy + 10}`, fill: '#292524', stroke: '#f59e0b', 'stroke-width': 1.5 }));
+    const lbl = svgEl('text', { x: gate.cx, y: gate.cy + 25, 'text-anchor': 'middle', 'font-size': 9, fill: '#f59e0b', 'font-family': 'sans-serif', 'font-weight': '700' });
+    lbl.textContent = gate.label || 'Gate';
+    grp.appendChild(lbl);
+    g.appendChild(grp);
+  }
+
+  // Hoist node
+  const hoist = layout.nodes?.hoist;
+  if (hoist) {
+    const grp = svgEl('g');
+    grp.appendChild(svgEl('rect', { x: hoist.cx - 14, y: hoist.cy - 14, width: 28, height: 28, fill: '#312e81', stroke: '#818cf8', 'stroke-width': 1.5, rx: 4 }));
+    const lbl = svgEl('text', { x: hoist.cx, y: hoist.cy + 4, 'text-anchor': 'middle', 'font-size': 9, fill: '#c7d2fe', 'font-family': 'sans-serif' });
+    lbl.textContent = '⬆';
+    grp.appendChild(lbl);
+    g.appendChild(grp);
+  }
+}
+
+let _tooltip = null;
+function showMapTooltip(shelf, evt) {
+  hideMapTooltip();
+  const svg = document.getElementById('warehouseMapSvg');
+  const grp = svgEl('g', { class: 'node-tooltip', id: 'svgTooltip' });
+  const lines = [`Shelf ${shelf.code}`, ...shelf.cartons.map(c => `  ${c.label_code} · ${c.status}`)];
+  const bw = 160, bh = lines.length * 14 + 10;
+  let tx = shelf.cx + 16, ty = shelf.cy - bh / 2;
+  grp.appendChild(svgEl('rect', { x: tx - 4, y: ty - 4, width: bw, height: bh + 4, fill: '#0f172a', stroke: '#475569', 'stroke-width': 1, rx: 4 }));
+  lines.forEach((line, i) => {
+    const t = svgEl('text', { x: tx + 4, y: ty + 11 + i * 14, 'font-size': 10, fill: i === 0 ? '#f8fafc' : '#94a3b8', 'font-family': 'sans-serif' });
+    t.textContent = line;
+    grp.appendChild(t);
+  });
+  document.getElementById('mapLayerLabels')?.appendChild(grp) || svg.appendChild(grp);
+  _tooltip = grp;
+}
+function hideMapTooltip() {
+  if (_tooltip) { _tooltip.remove(); _tooltip = null; }
+}
+
+function drawPath(nodes, color, markerEnd) {
+  const g = document.getElementById('mapLayerPaths');
+  for (let i = 0; i < nodes.length - 1; i++) {
+    const a = nodes[i], b = nodes[i + 1];
+    const mx = (a.cx + b.cx) / 2;
+    const d = `M ${a.cx} ${a.cy} C ${mx} ${a.cy}, ${mx} ${b.cy}, ${b.cx} ${b.cy}`;
+    const path = svgEl('path', {
+      d, fill: 'none', stroke: color,
+      'stroke-width': 2.5, 'stroke-linecap': 'round',
+      class: 'path-segment map-path-anim',
+      'marker-end': `url(#arrow-${markerEnd})`,
+    });
+    g.appendChild(path);
+  }
+}
+
+function clearPaths() {
+  document.getElementById('mapLayerPaths').innerHTML = '';
+  document.getElementById('mapInfoPanel').style.display = 'none';
+}
+
+function showMapInfo(html) {
+  const p = document.getElementById('mapInfoPanel');
+  document.getElementById('mapInfoContent').innerHTML = html;
+  p.style.display = 'block';
+}
+
+async function ensureMapLayout() {
+  if (_mapLayout) return _mapLayout;
+  try {
+    const r = await fetch('/api/map/layout');
+    _mapLayout = await r.json();
+  } catch {
+    _mapLayout = { zones: [], shelves: [], cameras: [], nodes: {} };
+  }
+  return _mapLayout;
+}
+
+async function initMap() {
+  const layout = await ensureMapLayout();
+  drawZones(layout);
+  drawNodes(layout);
+}
+
+async function mapSearchCarton(code) {
+  clearPaths();
+  if (!code.trim()) return;
+  try {
+    const r = await fetch(`/api/map/carton/${encodeURIComponent(code.trim().toUpperCase())}`);
+    if (!r.ok) {
+      showMapInfo(`<span style="color:var(--color-red)">Carton <b>${code}</b> not found.</span>`);
+      return;
+    }
+    const data = await r.json();
+    if (data.path && data.path.length > 1) {
+      drawPath(data.path, '#3b82f6', 'blue');
+    }
+    const statusColor = data.is_misplaced ? 'var(--color-red)' : (data.status === 'stored' ? 'var(--color-green)' : 'var(--color-amber)');
+    showMapInfo(`
+      <b>${data.label_code}</b> &mdash; ${data.item_name}<br>
+      Status: <span style="color:${statusColor};font-weight:600">${data.status}</span><br>
+      Destination: <b>${data.dest_shelf || '?'}</b> (Floor ${data.dest_level ?? '?'})<br>
+      Last seen: Floor ${data.last_seen_level ?? '?'}
+      ${data.is_misplaced ? '<br><span style="color:var(--color-red)">⚠ MISPLACED — route highlights correct path</span>' : ''}
+    `);
+    // Also highlight on nodes
+    if (data.dest_shelf) {
+      const node = document.querySelector(`[data-shelf="${data.dest_shelf}"]`);
+      if (node) {
+        const rect = node.querySelector('rect');
+        if (rect) { rect.setAttribute('stroke', '#3b82f6'); rect.setAttribute('stroke-width', 3); }
+      }
+    }
+  } catch (err) {
+    showMapInfo(`<span style="color:var(--color-red)">Error: ${err.message}</span>`);
+  }
+}
+
+async function mapShowMisplaced() {
+  clearPaths();
+  const layout = await ensureMapLayout();
+  try {
+    const r = await fetch('/api/map/misplaced');
+    const data = await r.json();
+    if (data.count === 0) {
+      showMapInfo('<span style="color:var(--color-green)">✓ No misplaced cartons at this time.</span>');
+      return;
+    }
+    let html = `<b style="color:var(--color-red)">${data.count} misplaced carton${data.count > 1 ? 's' : ''}</b><br><br>`;
+    for (const item of data.misplaced) {
+      if (item.wrong_node && item.correct_node) {
+        drawPath([item.wrong_node, item.correct_node], '#ef4444', 'red');
+        // Green dot at correct destination
+        const g = document.getElementById('mapLayerPaths');
+        g.appendChild(svgEl('circle', { cx: item.correct_node.cx, cy: item.correct_node.cy, r: 8, fill: '#10b981', 'fill-opacity': 0.4, stroke: '#10b981', 'stroke-width': 2 }));
+      }
+      html += `<b>${item.label_code}</b> &mdash; ${item.item_name}<br>`;
+      html += `&nbsp;&nbsp;Alert: ${item.alert_type.replace('_', ' ')} &rarr; correct shelf: <b>${item.dest_shelf}</b><br>`;
+      html += `&nbsp;&nbsp;<i style="color:var(--text-muted)">${item.alert_message}</i><br><br>`;
+    }
+    showMapInfo(html);
+  } catch (err) {
+    showMapInfo(`<span style="color:var(--color-red)">Error loading misplaced data: ${err.message}</span>`);
+  }
+}
+
+function initWarehouseMap() {
+  // Wire up buttons
+  document.getElementById('mapSearchBtn')?.addEventListener('click', () => {
+    mapSearchCarton(document.getElementById('mapSearchInput').value);
+  });
+  document.getElementById('mapSearchInput')?.addEventListener('keydown', e => {
+    if (e.key === 'Enter') mapSearchCarton(e.target.value);
+  });
+  document.getElementById('mapShowMisplacedBtn')?.addEventListener('click', mapShowMisplaced);
+  document.getElementById('mapClearBtn')?.addEventListener('click', () => {
+    clearPaths();
+    // Re-draw nodes to reset stroke
+    ensureMapLayout().then(layout => drawNodes(layout));
+  });
+
+  // Lazy-load map when tab is first opened
+  document.querySelectorAll('[data-tab="map"]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (!_mapLayout) initMap();
+    });
+  });
+}
+
+// Hook into DOMContentLoaded — append to existing init
+document.addEventListener('DOMContentLoaded', () => {
+  initWarehouseMap();
+});

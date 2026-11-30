@@ -7,6 +7,7 @@ Commands are held in-process (per-device deque) and delivered when the ESP32
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from collections import defaultdict, deque
 from typing import Any
@@ -24,14 +25,18 @@ COMMAND_COLORS: dict[str, str | None] = {
 
 MAX_WAIT_SECONDS = 25
 
+_lock = threading.Lock()
 _queues: dict[str, deque] = defaultdict(deque)
 _events: dict[str, asyncio.Event] = defaultdict(asyncio.Event)
+_event_loops: dict[str, asyncio.AbstractEventLoop] = {}
 
 
 def reset() -> None:
     """Clear all queues and waiters (tests)."""
-    _queues.clear()
-    _events.clear()
+    with _lock:
+        _queues.clear()
+        _events.clear()
+        _event_loops.clear()
 
 
 def queue_command(device_id: str | None, cmd: str, seconds: int) -> dict | None:
@@ -42,21 +47,40 @@ def queue_command(device_id: str | None, cmd: str, seconds: int) -> dict | None:
     if not device_id:
         return None
     command: dict[str, Any] = {"cmd": cmd, "color": COMMAND_COLORS[cmd], "seconds": seconds}
-    _queues[device_id].append(command)
-    _events[device_id].set()
+    with _lock:
+        _queues[device_id].append(command)
+        event = _events.get(device_id)
+        loop = _event_loops.get(device_id)
+    if event is not None:
+        try:
+            current_loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+        except RuntimeError:
+            current_loop = None
+        if loop is not None and loop is not current_loop and loop.is_running():
+            loop.call_soon_threadsafe(event.set)
+        else:
+            event.set()
     return command
 
 
 def pending_commands(device_id: str) -> list[dict]:
-    return list(_queues.get(device_id, ()))
+    with _lock:
+        return list(_queues.get(device_id, ()))
 
 
-def _drain(device_id: str) -> list[dict]:
+def _drain_locked(device_id: str) -> list[dict]:
     commands = list(_queues.get(device_id, ()))
     if device_id in _queues:
         _queues[device_id].clear()
-    _events[device_id].clear()
+    event = _events.get(device_id)
+    if event is not None:
+        event.clear()
     return commands
+
+
+def _drain(device_id: str) -> list[dict]:
+    with _lock:
+        return _drain_locked(device_id)
 
 
 def update_telemetry(
@@ -91,12 +115,14 @@ async def wait_commands(
     """Long-poll for queued commands, up to min(wait, MAX_WAIT_SECONDS)."""
     update_telemetry(session, device_id, battery, rssi)
     wait = max(0.0, min(float(wait), float(MAX_WAIT_SECONDS)))
-    if _queues.get(device_id):
-        return _drain(device_id)
-    if wait <= 0:
-        return []
-    event = _events[device_id]
-    event.clear()
+    with _lock:
+        if _queues.get(device_id):
+            return _drain_locked(device_id)
+        if wait <= 0:
+            return []
+        _event_loops[device_id] = asyncio.get_running_loop()
+        event = _events[device_id]
+        event.clear()
     deadline = time.monotonic() + wait
     while True:
         remaining = deadline - time.monotonic()

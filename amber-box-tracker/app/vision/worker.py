@@ -180,41 +180,47 @@ class CameraWorker:
                 )
 
 
+def _pipeline_kwargs_from_settings(camera_id: str) -> dict[str, Any]:
+    """Build VisionPipeline kwargs from settings.yaml (detector, performance, rules)."""
+    from app.main import get_settings
+
+    settings = get_settings()
+    detector_cfg = settings.get("detector") or settings.get("vision") or {}
+    perf_cfg = settings.get("performance") or {}
+    rules_cfg = settings.get("rules") or {}
+
+    detector_mode = (
+        str(detector_cfg.get("mode", detector_cfg.get("detector", "yolo_world")))
+        if os.environ.get("ABT_USE_YOLO") == "1"
+        else "none"
+    )
+    imgsz = int(detector_cfg.get("imgsz", detector_cfg.get("yolo_imgsz", 640)))
+    degraded_imgsz = int(perf_cfg.get("degraded_imgsz", 640))
+    if camera_id != "CAM-AISLE-2" and imgsz > degraded_imgsz:
+        imgsz = degraded_imgsz
+    return {
+        "detector_mode": detector_mode,
+        "imgsz": imgsz,
+        "conf": float(detector_cfg.get("conf", detector_cfg.get("yolo_conf", 0.15))),
+        "rest_seconds": float(rules_cfg.get("rest_seconds", 3)),
+        "sighting_dedup_seconds": float(detector_cfg.get("sighting_dedup_seconds", 10)),
+        "track_bind_ttl": float(detector_cfg.get("track_bind_ttl", 10)),
+    }
+
+
 def start_camera_workers(configs: list[dict[str, Any]], engine: Any) -> dict[str, CameraWorker]:
     """Start enabled camera workers and return live handles keyed by camera_id."""
     if os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("ABT_DISABLE_WORKERS") == "1":
         return {}
-
-    from app.main import get_settings
-
-    settings = get_settings()
-    vision_cfg = settings.get("vision", {})
-    rules_cfg = settings.get("rules", {})
 
     workers: dict[str, CameraWorker] = {}
     for cfg in configs:
         if not cfg.get("enabled", True):
             continue
         cam_id = cfg["id"]
-        # Use fast full-frame WeChat QR mode by default on CPU so 3+ cameras hit >= 5 FPS;
-        # set ABT_USE_YOLO=1 to enable YOLO-World + ByteTrack on workers.
-        detector_mode = (
-            str(vision_cfg.get("detector", "yolo_world"))
-            if os.environ.get("ABT_USE_YOLO") == "1"
-            else "none"
+        worker = CameraWorker(
+            cfg, engine, pipeline_kwargs=_pipeline_kwargs_from_settings(cam_id)
         )
-        imgsz = int(vision_cfg.get("yolo_imgsz", 640))
-        if cam_id != "CAM-AISLE-2" and imgsz > 640:
-            imgsz = 640
-        pkwargs = {
-            "detector_mode": detector_mode,
-            "imgsz": imgsz,
-            "conf": float(vision_cfg.get("yolo_conf", 0.15)),
-            "rest_seconds": float(rules_cfg.get("rest_seconds", 3)),
-            "sighting_dedup_seconds": float(vision_cfg.get("sighting_dedup_seconds", 10)),
-            "track_bind_ttl": float(vision_cfg.get("track_bind_ttl", 10)),
-        }
-        worker = CameraWorker(cfg, engine, pipeline_kwargs=pkwargs)
         if worker.source.status == "no_signal":
             log.info("Camera %s has no signal (%s); skipping worker", cam_id, cfg.get("source"))
             continue
@@ -234,16 +240,6 @@ def switch_camera_source(
     if old is not None and hasattr(old, "stop"):
         old.stop()
 
-    from app.main import get_settings
-
-    settings = get_settings()
-    vision_cfg = settings.get("vision", {})
-    rules_cfg = settings.get("rules", {})
-    detector_mode = (
-        str(vision_cfg.get("detector", "yolo_world"))
-        if os.environ.get("ABT_USE_YOLO") == "1"
-        else "none"
-    )
     source_type = "push" if source_spec == "push" else "webcam" if source_spec.startswith("webcam:") else "file"
     cfg = {
         "id": camera_id,
@@ -255,11 +251,7 @@ def switch_camera_source(
     worker = CameraWorker(
         cfg,
         engine,
-        pipeline_kwargs={
-            "detector_mode": detector_mode,
-            "imgsz": 640,
-            "rest_seconds": float(rules_cfg.get("rest_seconds", 3)),
-        },
+        pipeline_kwargs=_pipeline_kwargs_from_settings(camera_id),
     )
     if worker.source.status == "no_signal":
         return "no_signal"
