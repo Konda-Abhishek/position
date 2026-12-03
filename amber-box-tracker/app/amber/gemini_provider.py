@@ -65,7 +65,7 @@ class GeminiProvider(AmberProvider):
         try:
             resp = self._client.models.generate_content(
                 model=self._model, contents=message, config=config)
-        except Exception:  # 503/429 etc.: answer offline instead of a 500
+        except Exception:  # noqa: BLE001 - Gemini failures (503/429 etc.) answer offline, not a 500
             from app.amber.offline_provider import OfflineAmberProvider
 
             return OfflineAmberProvider(self._store).chat(message, confirm)

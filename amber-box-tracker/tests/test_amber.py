@@ -216,7 +216,7 @@ def test_gemini_api_error_falls_back_to_offline(store: FakeStore) -> None:
     from app.amber.gemini_provider import GeminiProvider
 
     class Boom:
-        class models:  # noqa: N801
+        class models:
             @staticmethod
             def generate_content(**_: Any) -> Any:
                 raise RuntimeError("503 UNAVAILABLE")
